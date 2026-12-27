@@ -81,6 +81,7 @@ export function ChannelRow({ ch }: { ch: ChannelT }) {
           )}
           <span className="pill pill--ok">{fmt(ch.approved_count)} ✓</span>
           {ch.auto_approve && ok && <span className="pill pill--ok"><Icon name="zap" size={11} /> {t("auto")}</span>}
+          {ch.role !== "owner" && <span className="pill">{t(ch.role === "manager" ? "role_manager" : "role_viewer")}</span>}
         </div>
       </div>
       <span className="chev"><Icon name="chev" /></span>

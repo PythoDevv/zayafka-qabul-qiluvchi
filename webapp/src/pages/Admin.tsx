@@ -6,11 +6,12 @@ import { Icon } from "../icons";
 import { confirmDialog, haptic, openUrl } from "../tg";
 
 // Admin panel is for the bot's own team, so it is Uzbek-only.
-type Tab = "stats" | "users" | "channels" | "settings" | "broadcast";
+type Tab = "stats" | "users" | "channels" | "settings" | "broadcast" | "admins";
 const TABS: [Tab, string][] = [
   ["stats", "Statistika"], ["users", "Foydalanuvchilar"], ["channels", "Kanallar"],
-  ["settings", "Sozlamalar"], ["broadcast", "Xabar yuborish"],
+  ["broadcast", "Xabar yuborish"], ["settings", "Sozlamalar"], ["admins", "Adminlar"],
 ];
+const SUPER_ONLY: Tab[] = ["settings", "admins"];
 
 export default function Admin() {
   const me = useMeData();
@@ -20,7 +21,7 @@ export default function Admin() {
     <div className="page">
       <div className="page-title">Admin panel</div>
       <div className="tabs">
-        {TABS.map(([k, label]) => (
+        {TABS.filter(([k]) => me.is_super || !SUPER_ONLY.includes(k)).map(([k, label]) => (
           <button key={k} className={tab === k ? "on" : ""} onClick={() => { haptic(); setTab(k); }}>{label}</button>
         ))}
       </div>
@@ -29,6 +30,7 @@ export default function Admin() {
       {tab === "channels" && <AdminChannels />}
       {tab === "settings" && <Settings />}
       {tab === "broadcast" && <Broadcast />}
+      {tab === "admins" && <Admins />}
     </div>
   );
 }
@@ -126,6 +128,7 @@ function UserSheet({ u, close }: { u: AUser; close: () => void }) {
   const [note, setNote] = useState("");
   const inv = useInvalidate();
   const toast = useToast();
+  const me = useMeData();
   const onErr = (e: Error) => toast(e instanceof ApiError ? e.message : "Xato");
   const limit = useMutation({
     mutationFn: (d: number) => api(`/admin/users/${u.id}/limit`, { method: "POST", json: { delta: d, note: note || null } }),
@@ -143,7 +146,7 @@ function UserSheet({ u, close }: { u: AUser; close: () => void }) {
         <p className="muted" style={{ margin: "4px 0 14px" }}>
           ID {u.id} · limit {fmt(u.limit)} · qabul {fmt(u.approved_total)}{u.bot_blocked ? " · botni bloklagan" : ""}
         </p>
-        <div className="field">
+        {me.is_super && <><div className="field">
           <label>Limit qo'shish (ayirish uchun minus: -500)</label>
           <div className="chips" style={{ margin: "0 0 6px" }}>
             {[1000, 5000, 10000].map((p) => <button key={p} className="chip" onClick={() => setDelta(String(p))}>+{fmt(p)}</button>)}
@@ -154,7 +157,7 @@ function UserSheet({ u, close }: { u: AUser; close: () => void }) {
           <label>Izoh (ixtiyoriy)</label>
           <input className="input" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} />
         </div>
-        <button className="btn btn--primary btn--block" disabled={!d || limit.isPending} onClick={() => limit.mutate(d)}>Saqlash</button>
+        <button className="btn btn--primary btn--block" disabled={!d || limit.isPending} onClick={() => limit.mutate(d)}>Saqlash</button></>}
         <button className="btn btn--danger btn--block" style={{ marginTop: 6 }} onClick={() => block.mutate()}>
           {u.is_blocked ? "Blokdan chiqarish" : "Bloklash"}
         </button>
@@ -203,18 +206,20 @@ function AdminChannels() {
 interface SettingsT {
   referral_reward: number; start_bonus: number; guide_url: string; support_url: string;
   required_channels: { id: number; title: string; url: string; chat: string }[];
+  greet_enabled: boolean; greet_text: string; greet_button: string;
 }
 
 function Settings() {
   const q = useQuery({ queryKey: ["a-settings"], queryFn: () => api<SettingsT>("/admin/settings") });
   const inv = useInvalidate();
   const toast = useToast();
-  const [f, setF] = useState<{ reward: string; bonus: string; guide: string; support: string; req: string } | null>(null);
+  const [f, setF] = useState<{ reward: string; bonus: string; guide: string; support: string; req: string; greet: boolean; gtext: string; gbtn: string } | null>(null);
   useEffect(() => {
     if (q.data && !f) {
       setF({
         reward: String(q.data.referral_reward), bonus: String(q.data.start_bonus),
         guide: q.data.guide_url, support: q.data.support_url,
+        greet: q.data.greet_enabled, gtext: q.data.greet_text, gbtn: q.data.greet_button,
         req: q.data.required_channels.map((c) => (c.url.includes("+") || c.url.includes("joinchat") ? `${c.chat} ${c.url}` : c.chat)).join("\n"),
       });
     }
@@ -225,6 +230,7 @@ function Settings() {
       json: {
         referral_reward: Number(f!.reward) || 0, start_bonus: Number(f!.bonus) || 0,
         guide_url: f!.guide.trim(), support_url: f!.support.trim(),
+        greet_enabled: f!.greet, greet_text: f!.gtext.trim() || null, greet_button: f!.gbtn.trim() || null,
         required_channels: f!.req.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
           const [chat, url] = l.split(/\s+/);
           return { chat, url: url || null };
@@ -246,12 +252,18 @@ function Settings() {
         <label>Majburiy obuna kanallari — har qatorda bittadan: @kanal (yopiq kanal: -100… https://t.me/+…). Bot u yerda admin bo'lishi shart.</label>
         <textarea className="input" value={f.req} onChange={set("req")} placeholder="@mening_kanalim" />
       </div>
+      <div className="switch-row" style={{ margin: "6px 0 10px" }}>
+        <div className="row-card__body"><b>Zayavkachiga xabar</b><p className="muted" style={{ fontSize: 13 }}>Zayavka yuborgan har kimga botdan xabar boradi</p></div>
+        <button className={`switch ${f.greet ? "on" : ""}`} onClick={() => setF({ ...f, greet: !f.greet })} />
+      </div>
+      <div className="field"><label>Xabar matni ({"{ism}"}, {"{kanal}"}; HTML)</label><textarea className="input" rows={6} value={f.gtext} onChange={set("gtext")} /></div>
+      <div className="field"><label>Tugma matni</label><input className="input" value={f.gbtn} onChange={set("gbtn")} maxLength={64} /></div>
       <button className="btn btn--primary btn--block" disabled={save.isPending} onClick={() => save.mutate()}>Saqlash</button>
     </div>
   );
 }
 
-interface BroadcastT { id: number; text: string; status: string; total: number; sent: number; failed: number; created_at: string }
+interface BroadcastT { id: number; text: string; is_post: boolean; status: string; total: number; sent: number; failed: number; created_at: string }
 
 function Broadcast() {
   const [text, setText] = useState("");
@@ -274,15 +286,51 @@ function Broadcast() {
           <Icon name="send" size={18} /> Yuborish
         </button>
       </div>
+      <p className="muted" style={{ fontSize: 13 }}>📎 Rasm, video yoki tugmali post uchun: botga <b>/admin</b> → 📣 Ommaviy xabar</p>
       <div className="card">
         {list.data?.length === 0 && <p className="muted center">Hali xabar yuborilmagan</p>}
         {list.data?.map((b) => (
           <div className="urow" key={b.id}>
             <div className="urow__b">
-              <b>{b.text.replace(/<[^>]+>/g, "").slice(0, 60)}</b>
+              <b>{b.is_post ? "📎 Post" : b.text.replace(/<[^>]+>/g, "").slice(0, 60)}</b>
               <small>{new Date(b.created_at).toLocaleString("ru-RU", { timeZone: "Asia/Tashkent" })} · ✅ {fmt(b.sent)} · ❌ {fmt(b.failed)} / {fmt(b.total)}</small>
             </div>
-            <span className={`pill ${b.status === "done" ? "pill--ok" : ""}`}>{b.status === "done" ? "tugadi" : b.status === "running" ? "ketmoqda" : "navbatda"}</span>
+            {(b.status === "running" || b.status === "pending")
+              ? <button className="btn btn--sm btn--danger" onClick={() => api(`/admin/broadcasts/${b.id}/stop`, { method: "POST" }).then(() => list.refetch())}>To'xtatish</button>
+              : <span className={`pill ${b.status === "done" ? "pill--ok" : "pill--bad"}`}>{b.status === "done" ? "tugadi" : "to'xtatildi"}</span>}
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+interface AdminT { id: number; first_name: string; username?: string; super: boolean }
+
+function Admins() {
+  const [q, setQ] = useState("");
+  const toast = useToast();
+  const list = useQuery({ queryKey: ["a-admins"], queryFn: () => api<AdminT[]>("/admin/admins") });
+  const add = useMutation({
+    mutationFn: () => api("/admin/admins", { method: "POST", json: { query: q } }),
+    onSuccess: () => { haptic("success"); setQ(""); list.refetch(); }, onError: (e: Error) => toast(e.message),
+  });
+  const del = useMutation({ mutationFn: (id: number) => api(`/admin/admins/${id}`, { method: "DELETE" }), onSuccess: () => list.refetch() });
+  return (
+    <>
+      <div className="card">
+        <p className="muted" style={{ fontSize: 13, marginBottom: 8 }}>Admin: statistika, foydalanuvchilar, bloklash, kanallar, xabar yuborish. Limit, sozlamalar va adminlar — faqat katta admin.</p>
+        <div className="inline">
+          <input className="input" placeholder="ID yoki @username" value={q} onChange={(e) => setQ(e.target.value)} />
+          <button className="btn btn--primary" disabled={!q.trim() || add.isPending} onClick={() => add.mutate()}>Qo'shish</button>
+        </div>
+      </div>
+      <div className="card">
+        {list.data?.map((a) => (
+          <div className="urow" key={a.id}>
+            <div className="urow__b"><b>{a.first_name || a.id}</b><small>{a.username ? `@${a.username} · ` : ""}{a.id}</small></div>
+            {a.super ? <span className="pill pill--ok">Katta admin</span>
+              : <button className="btn btn--sm btn--danger" onClick={async () => { if (await confirmDialog("Adminlikdan olinsinmi?")) del.mutate(a.id); }}>Olish</button>}
           </div>
         ))}
       </div>
