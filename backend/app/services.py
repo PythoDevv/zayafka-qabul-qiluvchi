@@ -77,11 +77,7 @@ def is_admin(user: User) -> bool:
 
 
 def guess_lang(code: str | None) -> str:
-    code = (code or "").lower()
-    if code.startswith(("ru", "kk", "ky", "be", "uk")):
-        return "ru"
-    if code.startswith("en"):
-        return "en"
+    """Everyone starts in Uzbek (client requirement); they can switch in the app."""
     return "uz"
 
 
