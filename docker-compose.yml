@@ -1,0 +1,81 @@
+name: zayavka
+
+x-backend: &backend
+  build: ./backend
+  env_file: .env
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: zayavka
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: zayavka
+    restart: unless-stopped
+    # No published port: only the compose network reaches it.
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zayavka"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  migrate:
+    <<: *backend
+    restart: "no"
+    command: alembic upgrade head
+
+  api:
+    <<: *backend
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  bot:
+    <<: *backend
+    command: python -m app.bot
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  # Exactly ONE worker (approval queue + helper account + broadcasts).
+  worker:
+    <<: *backend
+    command: python -m app.worker
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  web:
+    build: ./webapp
+    restart: unless-stopped
+    depends_on: [api]
+    # Server already has nginx on 80/443 → it proxies to this loopback port.
+    ports: ["${WEB_BIND:-127.0.0.1:8090}:80"]
+
+  # Only for a clean server without its own nginx: docker compose --profile caddy up -d
+  caddy:
+    image: caddy:2-alpine
+    profiles: [caddy]
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    depends_on: [web]
+
+volumes:
+  pgdata:
+  redisdata:
+  caddydata:
